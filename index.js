@@ -11,7 +11,11 @@ const jwt = require("jsonwebtoken");
 const PORT = Number(process.env.PORT || 4000);
 const USER_SERVICE_URL = process.env.USER_SERVICE_URL || "http://localhost:8080/graphql";
 const LEAVE_SERVICE_URL = process.env.LEAVE_SERVICE_URL || "http://localhost:8081/graphql";
-const JWT_SECRET = process.env.JWT_SECRET || "demo-secret-key-change-me-please-32bytes";
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  console.error("JWT_SECRET is not set. Set it to the same value user-service uses.");
+  process.exit(1);
+}
 const PUBLIC_FIELDS = new Set(["signup", "login", "__schema", "__type"]);
 
 class AuthenticatedDataSource extends RemoteGraphQLDataSource {

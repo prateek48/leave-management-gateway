@@ -15,7 +15,7 @@ Apollo Federation gateway (Node) and the only API the browser talks to. It compo
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `JWT_SECRET` | demo key in `index.js` | Key for verifying JWTs. **Must be identical to user-service's `JWT_SECRET`.** Always set it outside local development. |
+| `JWT_SECRET` | none, required | Key for verifying JWTs. **Must be identical to user-service's `JWT_SECRET`.** The gateway exits at startup if it is not set. |
 | `PORT` | `4000` | Port the gateway listens on |
 | `USER_SERVICE_URL` | `http://localhost:8080/graphql` | user-service subgraph |
 | `LEAVE_SERVICE_URL` | `http://localhost:8081/graphql` | leave-service subgraph |
