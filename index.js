@@ -1,4 +1,5 @@
 const express = require("express");
+const cors = require("cors");
 const { ApolloServer } = require("@apollo/server");
 const { expressMiddleware } = require("@apollo/server/express4");
 const {
@@ -17,6 +18,12 @@ if (!JWT_SECRET) {
   console.error("JWT_SECRET is not set. Set it to the same value user-service uses.");
   process.exit(1);
 }
+// Web pages allowed to call this API from another address, comma-separated.
+// Empty means same-origin only (local dev goes through the Vite proxy).
+const CORS_ORIGINS = (process.env.CORS_ORIGINS || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 const PUBLIC_FIELDS = new Set(["signup", "login", "__schema", "__type"]);
 
 class AuthenticatedDataSource extends RemoteGraphQLDataSource {
@@ -132,6 +139,7 @@ async function main() {
 
   app.use(
     "/graphql",
+    cors({ origin: CORS_ORIGINS }),
     express.json(),
     expressMiddleware(server, {
       context: async ({ req }) => ({ userId: readUserId(req) }),
