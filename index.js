@@ -1,5 +1,6 @@
+const express = require("express");
 const { ApolloServer } = require("@apollo/server");
-const { startStandaloneServer } = require("@apollo/server/standalone");
+const { expressMiddleware } = require("@apollo/server/express4");
 const {
   ApolloGateway,
   IntrospectAndCompose,
@@ -26,9 +27,10 @@ class AuthenticatedDataSource extends RemoteGraphQLDataSource {
   }
 }
 
+// 401, not 500, so the browser (and CloudFront) can tell "log in again" apart from "server broke"
 function unauthenticated() {
   return new GraphQLError("Not authenticated", {
-    extensions: { code: "UNAUTHENTICATED" },
+    extensions: { code: "UNAUTHENTICATED", http: { status: 401 } },
   });
 }
 
@@ -70,41 +72,78 @@ function readUserId(req) {
   }
 }
 
-const gateway = new ApolloGateway({
-  supergraphSdl: new IntrospectAndCompose({
-    subgraphs: [
-      { name: "user-service", url: USER_SERVICE_URL },
-      { name: "leave-service", url: LEAVE_SERVICE_URL },
-    ],
-  }),
-  buildService({ url }) {
-    return new AuthenticatedDataSource({ url });
-  },
-});
-
-const server = new ApolloServer({
-  gateway,
-  includeStacktraceInErrorResponses: false,
-  plugins: [
-    {
-      async requestDidStart() {
-        return {
-          async didResolveOperation(requestContext) {
-            const fields = rootFieldNames(requestContext.document);
-            const requiresAuth = [...fields].some((name) => !PUBLIC_FIELDS.has(name));
-            if (requiresAuth && !requestContext.contextValue.userId) {
-              throw unauthenticated();
-            }
-          },
-        };
-      },
+function buildServer() {
+  const gateway = new ApolloGateway({
+    supergraphSdl: new IntrospectAndCompose({
+      subgraphs: [
+        { name: "user-service", url: USER_SERVICE_URL },
+        { name: "leave-service", url: LEAVE_SERVICE_URL },
+      ],
+    }),
+    buildService({ url }) {
+      return new AuthenticatedDataSource({ url });
     },
-  ],
-});
+  });
 
-startStandaloneServer(server, {
-  listen: { port: PORT },
-  context: async ({ req }) => ({ userId: readUserId(req) }),
-}).then(({ url }) => {
-  console.log(`Gateway ready at ${url}`);
+  return new ApolloServer({
+    gateway,
+    includeStacktraceInErrorResponses: false,
+    plugins: [
+      {
+        async requestDidStart() {
+          return {
+            async didResolveOperation(requestContext) {
+              const fields = rootFieldNames(requestContext.document);
+              const requiresAuth = [...fields].some((name) => !PUBLIC_FIELDS.has(name));
+              if (requiresAuth && !requestContext.contextValue.userId) {
+                throw unauthenticated();
+              }
+            },
+          };
+        },
+      },
+    ],
+  });
+}
+
+// The subgraphs can take ~30s to boot. Keep trying instead of crashing on the first attempt.
+async function startWithRetry(attempts = 30, delayMs = 5000) {
+  for (let attempt = 1; ; attempt++) {
+    const server = buildServer();
+    try {
+      await server.start();
+      return server;
+    } catch (error) {
+      if (attempt >= attempts) {
+        throw error;
+      }
+      console.warn(`Subgraphs not ready (attempt ${attempt}/${attempts}): ${error.message}`);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
+async function main() {
+  const server = await startWithRetry();
+  const app = express();
+
+  // The load balancer calls this to decide whether the gateway is healthy
+  app.get("/health", (_req, res) => res.send("ok"));
+
+  app.use(
+    "/graphql",
+    express.json(),
+    expressMiddleware(server, {
+      context: async ({ req }) => ({ userId: readUserId(req) }),
+    }),
+  );
+
+  app.listen(PORT, () => {
+    console.log(`Gateway ready at http://localhost:${PORT}/graphql`);
+  });
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
 });
