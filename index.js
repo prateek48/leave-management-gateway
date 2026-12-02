@@ -26,10 +26,37 @@ const CORS_ORIGINS = (process.env.CORS_ORIGINS || "")
   .filter(Boolean);
 const PUBLIC_FIELDS = new Set(["signup", "login", "__schema", "__type"]);
 
+// On Google Cloud Run the subgraphs only accept callers that present a Google ID token.
+// The gateway gets one for each subgraph from the metadata server. Off by default (local dev, Docker).
+const GOOGLE_ID_TOKENS = process.env.GOOGLE_ID_TOKENS === "true";
+const idTokenCache = new Map();
+
+async function googleIdToken(audience) {
+  const cached = idTokenCache.get(audience);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.token;
+  }
+  const url =
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=" +
+    encodeURIComponent(audience);
+  const response = await fetch(url, { headers: { "Metadata-Flavor": "Google" } });
+  if (!response.ok) {
+    throw new Error(`Metadata server returned ${response.status} for an ID token`);
+  }
+  const token = await response.text();
+  // Tokens last an hour; refresh a little early
+  idTokenCache.set(audience, { token, expiresAt: Date.now() + 50 * 60 * 1000 });
+  return token;
+}
+
 class AuthenticatedDataSource extends RemoteGraphQLDataSource {
-  willSendRequest({ request, context }) {
-    if (context.userId) {
+  async willSendRequest({ request, context }) {
+    if (context?.userId) {
       request.http.headers.set("x-user-id", context.userId);
+    }
+    if (GOOGLE_ID_TOKENS) {
+      const token = await googleIdToken(new URL(this.url).origin);
+      request.http.headers.set("authorization", `Bearer ${token}`);
     }
   }
 }
